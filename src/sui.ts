@@ -1,9 +1,13 @@
 import { Transaction } from '@mysten/sui/transactions';
 import { SuiGraphQLClient } from '@mysten/sui/graphql';
+import { getFullnodeUrl, SuiClient } from '@mysten/sui.js/client';
 import { PredictionMarket } from './types.js';
 import { config } from './config.js';
 
-// Setup Sui Client using official GraphQL endpoint
+// Configure legacy JSON-RPC Client explicitly for general query/testnet operations
+export const suiClient = new SuiClient({ url: getFullnodeUrl('testnet') });
+
+// Setup Sui GraphQL Client for compilation
 const isMainnet = config.suiRpcUrl.includes('mainnet') || config.suiRpcUrl.includes('graphql.mainnet');
 const network = isMainnet ? 'mainnet' : 'testnet';
 const graphqlUrl = isMainnet ? 'https://graphql.mainnet.sui.io/graphql' : 'https://graphql.testnet.sui.io/graphql';

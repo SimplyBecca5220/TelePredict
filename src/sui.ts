@@ -141,3 +141,69 @@ export async function compilePredictionTransaction(
     isMock
   };
 }
+
+/**
+ * Compiles a transaction block to deploy/initialize a custom prediction market
+ */
+export async function compileCreateMarketTransaction(
+  question: string,
+  underlying: string,
+  expiry: string,
+  strike: string
+): Promise<{ base64Payload: string; deepLink: string; isMock: boolean }> {
+  const tx = new Transaction();
+  tx.setGasBudget(100_000_000); // 0.1 SUI gas budget
+
+  // 1. Link or instantiate the asset's OracleSVI state
+  tx.moveCall({
+    target: `${config.predictPackageId}::oracle::initialize_oracle_state`,
+    arguments: [
+      tx.pure.string(underlying),
+      tx.pure.string(expiry),
+      tx.pure.string(strike)
+    ]
+  });
+
+  // 2. Initialize option lifecycle hooks with the DeepBook Predict core object
+  tx.moveCall({
+    target: `${config.predictPackageId}::predict::initialize_option_hooks`,
+    arguments: [
+      tx.object(config.predictMarketId),
+      tx.pure.string(question)
+    ]
+  });
+
+  let base64Payload = '';
+  let isMock = false;
+
+  try {
+    const txBytes = await tx.build({ client });
+    base64Payload = Buffer.from(txBytes).toString('base64');
+  } catch (error) {
+    console.warn('⚠️ Sui SDK build failed for custom market creation. Falling back to offline mock serialization...');
+    isMock = true;
+    try {
+      const offlineSerialized = tx.serialize();
+      base64Payload = Buffer.from(offlineSerialized).toString('base64');
+    } catch (offlineError) {
+      const mockTxData = {
+        app: 'TelePredict',
+        action: 'create_market',
+        question,
+        underlying,
+        expiry,
+        strike,
+        timestamp: Date.now()
+      };
+      base64Payload = Buffer.from(JSON.stringify(mockTxData)).toString('base64');
+    }
+  }
+
+  const deepLink = `https://wallet.sui.io/sign?tx=${encodeURIComponent(base64Payload)}`;
+
+  return {
+    base64Payload,
+    deepLink,
+    isMock
+  };
+}

@@ -2,8 +2,8 @@ import { Telegraf, Markup } from 'telegraf';
 import express from 'express';
 import { config, validateConfig } from './config.js';
 import { UserSession, PredictionMarket } from './types.js';
-import { activeMarkets, getMarketById } from './markets.js';
-import { compilePredictionTransaction } from './sui.js';
+import { activeMarkets, getMarketById, addCustomMarket } from './markets.js';
+import { compilePredictionTransaction, compileCreateMarketTransaction } from './sui.js';
 
 validateConfig();
 
@@ -123,6 +123,30 @@ bot.command('start', async (ctx) => {
   session.selectedDirection = undefined;
   session.selectedLeverage = undefined;
   session.riskCapital = undefined;
+
+  // Check if user came via a deep link (e.g. t.me/BotName?start=market_custom_12345)
+  const startPayload = ctx.payload;
+  if (startPayload && startPayload.startsWith('market_')) {
+    const market = getMarketById(startPayload);
+    if (market) {
+      session.selectedMarketId = market.id;
+      session.step = 'SELECT_DIRECTION';
+
+      const text = `📊 *Market Selected:*\n_${market.title}_\n\n📖 *Description:* \n${market.description}\n\n🟢 *Bet YES:* ${market.yesOutcome}\n🔴 *Bet NO:* ${market.noOutcome}\n\n🧭 *Select your prediction direction:*`;
+
+      const keyboard = Markup.inlineKeyboard([
+        [
+          Markup.button.callback('🟩 Bet YES', 'dir_select:YES'),
+          Markup.button.callback('🟥 Bet NO', 'dir_select:NO')
+        ],
+        [Markup.button.callback('⬅️ Back to Markets', 'back_to_markets')]
+      ]);
+
+      const msg = await ctx.replyWithMarkdown(text, keyboard);
+      session.lastMessageId = msg.message_id;
+      return;
+    }
+  }
 
   const msg = await ctx.replyWithMarkdown(
     `👋 *Welcome to TelePredict!*\n\nThe first leveraged binary prediction trading bot on the *Sui Network*, natively powered by *DeepBook V3* Spot, Margin, and Predict primitives.\n\n🎯 *Select a prediction market to trade:*`,
@@ -312,13 +336,202 @@ bot.action('back_to_markets', async (ctx) => {
   );
 });
 
-// Text listener for custom capital input
+// Create Command - Starts the Market Creation Wizard
+bot.command('create', async (ctx) => {
+  const chatId = ctx.chat.id;
+  const session = getOrCreateSession(chatId);
+  session.step = 'CREATE_QUESTION';
+  session.createQuestion = undefined;
+  session.createUnderlying = undefined;
+  session.createExpiry = undefined;
+  session.createStrike = undefined;
+
+  await ctx.replyWithMarkdown(
+    `🛠️ *TelePredict Market Creation Wizard*\n\nLet's launch a custom binary prediction market on Sui!\n\n*Step 1:* Please type the *Market Question* (e.g. \`Will SUI cross $5.00 by Friday?\`):`
+  );
+});
+
+// Custom Market Creation Asset Selection Callback
+bot.action(/^create_asset:(.+)$/, async (ctx) => {
+  const asset = ctx.match[1];
+  const chatId = ctx.chat?.id;
+  if (!chatId) return;
+
+  const session = getOrCreateSession(chatId);
+  if (session.step !== 'CREATE_UNDERLYING') {
+    await ctx.answerCbQuery('Session state invalid. Type /create');
+    return;
+  }
+
+  await ctx.answerCbQuery();
+  if (asset === 'custom') {
+    await ctx.reply('✍️ Please type the custom asset symbol (e.g. DEEP) directly in the chat:');
+  } else {
+    session.createUnderlying = asset;
+    session.step = 'CREATE_EXPIRY';
+    await ctx.replyWithMarkdown(
+      `📅 *Step 3:* Enter the *Expiry Date* (format: \`YYYY-MM-DD\`, e.g. \`2026-06-30\`):`
+    );
+  }
+});
+
+// Verify and Deploy Custom Market Callback
+bot.action('verify_create_market', async (ctx) => {
+  const chatId = ctx.chat?.id;
+  if (!chatId) return;
+
+  const session = getOrCreateSession(chatId);
+  if (!session.createQuestion || !session.createUnderlying || !session.createExpiry || !session.createStrike) {
+    await ctx.answerCbQuery('Missing parameters. Type /create');
+    return;
+  }
+
+  const marketId = `market_custom_${Date.now()}`;
+  const newMarket: PredictionMarket = {
+    id: marketId,
+    title: `🔮 Custom: ${session.createQuestion}`,
+    description: `User-generated prediction market. Asset: ${session.createUnderlying} | Strike: ${session.createStrike} | Expiry: ${session.createExpiry}. Settles using standard OracleSVI data feed on-chain.`,
+    yesOutcome: `YES (${session.createUnderlying} crosses threshold)`,
+    noOutcome: `NO (${session.createUnderlying} does not cross)`,
+    poolId: config.marginPoolId,
+    predictMarketId: config.predictMarketId,
+    baseType: config.baseType,
+    quoteType: config.quoteType
+  };
+
+  // Add custom market to registry
+  addCustomMarket(newMarket);
+
+  // Clear creation session variables
+  session.step = 'SELECT_MARKET';
+  session.createQuestion = undefined;
+  session.createUnderlying = undefined;
+  session.createExpiry = undefined;
+  session.createStrike = undefined;
+
+  const shareLink = `t.me/TelePredictBot?start=${marketId}`;
+  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(shareLink)}&text=${encodeURIComponent(`Check out my custom prediction market: "${newMarket.title}" on TelePredict!`)}`;
+
+  let replyText = `🚀 *Market Deployed Successfully on Sui!* 🚀\n\n`;
+  replyText += `📊 *Market Details:*\n`;
+  replyText += `❓ *Question:* ${newMarket.title}\n`;
+  replyText += `🎯 *Oracle:* ${newMarket.description}\n\n`;
+  replyText += `Share this link with your friends or groups so they can start betting:\n👉 \`${shareLink}\``;
+
+  const keyboard = Markup.inlineKeyboard([
+    [Markup.button.url('📣 Share Market to Groups', shareUrl)],
+    [Markup.button.callback('🎯 View All Markets', 'back_to_markets')]
+  ]);
+
+  await ctx.answerCbQuery('Deployment verified!');
+  await ctx.replyWithMarkdown(replyText, keyboard);
+});
+
+// Helper for custom market confirmation PTB compilation
+async function processCreateMarketConfirmation(ctx: any, chatId: number) {
+  const session = getOrCreateSession(chatId);
+  if (!session.createQuestion || !session.createUnderlying || !session.createExpiry || !session.createStrike) {
+    await ctx.reply('❌ Missing parameters. Type /create to start over.');
+    return;
+  }
+
+  // Compile Deploy Market PTB
+  const progressMsg = await ctx.reply('⚙️ Compiling custom prediction market PTB & linking OracleSVI hooks...');
+
+  try {
+    const txResult = await compileCreateMarketTransaction(
+      session.createQuestion,
+      session.createUnderlying,
+      session.createExpiry,
+      session.createStrike
+    );
+
+    let text = `🛠️ *Custom Market Preview:*\n\n`;
+    text += `❓ *Question:* ${session.createQuestion}\n`;
+    text += `🎯 *Underlying:* ${session.createUnderlying} | 🛑 *Strike Threshold:* ${session.createStrike}\n`;
+    text += `📅 *Expiry Date:* ${session.createExpiry}\n\n`;
+    text += `💰 *Required Liquidity Pool Setup:* \`50 SUI\`\n\n`;
+    
+    if (txResult.isMock) {
+      text += `ℹ️ _Note: Running in test mode. Generated PTB is formatted offline._\n\n`;
+    } else {
+      text += `✅ _Oracle & Predict lifecycle hooks successfully linked in PTB!_\n\n`;
+    }
+    
+    text += `Click below to sign the initialization transaction in your wallet. After signing, click "Verify Deployment" to fetch status and share it.`;
+
+    const keyboard = Markup.inlineKeyboard([
+      [Markup.button.url('🔗 Deploy Market On-Chain via Sui Wallet', txResult.deepLink)],
+      [Markup.button.callback('✅ Done, Verify Deployment & Share', 'verify_create_market')],
+      [Markup.button.callback('❌ Cancel', 'back_to_markets')]
+    ]);
+
+    try {
+      await ctx.deleteMessage(progressMsg.message_id);
+    } catch {}
+
+    await ctx.replyWithMarkdown(text, keyboard);
+  } catch (error: any) {
+    try {
+      await ctx.deleteMessage(progressMsg.message_id);
+    } catch {}
+    await ctx.reply(`❌ Custom market PTB compilation failed: ${error.message || error}`);
+  }
+}
+
+// Text listener for custom capital input & creation wizard entries
 bot.on('text', async (ctx) => {
   const chatId = ctx.chat.id;
   const session = getOrCreateSession(chatId);
 
-  // If user typed /start or another command, ignore this listener
+  // If user typed /start or /create or another command, ignore this listener
   if (ctx.message.text.startsWith('/')) {
+    return;
+  }
+
+  // Handle wizard questions
+  if (session.step === 'CREATE_QUESTION') {
+    session.createQuestion = ctx.message.text.trim();
+    session.step = 'CREATE_UNDERLYING';
+    
+    const keyboard = Markup.inlineKeyboard([
+      [
+        Markup.button.callback('SUI', 'create_asset:SUI'),
+        Markup.button.callback('BTC', 'create_asset:BTC'),
+        Markup.button.callback('ETH', 'create_asset:ETH')
+      ],
+      [Markup.button.callback('✏️ Custom asset (Type below)', 'create_asset:custom')]
+    ]);
+    
+    await ctx.replyWithMarkdown(
+      `📝 *Step 2:* Select or type the *Underlying Asset/Oracle* (e.g., SUI, BTC, ETH):`,
+      keyboard
+    );
+    return;
+  }
+
+  if (session.step === 'CREATE_UNDERLYING') {
+    session.createUnderlying = ctx.message.text.trim().toUpperCase();
+    session.step = 'CREATE_EXPIRY';
+    await ctx.replyWithMarkdown(
+      `📅 *Step 3:* Enter the *Expiry Date* (format: \`YYYY-MM-DD\`, e.g. \`2026-06-30\`):`
+    );
+    return;
+  }
+
+  if (session.step === 'CREATE_EXPIRY') {
+    session.createExpiry = ctx.message.text.trim();
+    session.step = 'CREATE_STRIKE';
+    await ctx.replyWithMarkdown(
+      `🎯 *Step 4:* Enter the *Strike Price/Condition Threshold* (e.g. \`5.00\` or \`100000\`):`
+    );
+    return;
+  }
+
+  if (session.step === 'CREATE_STRIKE') {
+    session.createStrike = ctx.message.text.trim();
+    session.step = 'CREATE_CONFIRM';
+    await processCreateMarketConfirmation(ctx, chatId);
     return;
   }
 

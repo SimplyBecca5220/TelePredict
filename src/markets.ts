@@ -40,3 +40,7 @@ export const activeMarkets: PredictionMarket[] = [
 export function getMarketById(id: string): PredictionMarket | undefined {
   return activeMarkets.find(m => m.id === id);
 }
+
+export function addCustomMarket(market: PredictionMarket) {
+  activeMarkets.push(market);
+}

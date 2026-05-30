@@ -16,7 +16,12 @@ export type SessionStep =
   | 'SELECT_LEVERAGE'
   | 'ENTER_CAPITAL'
   | 'AWAITING_CUSTOM_AMOUNT'
-  | 'CONFIRMED';
+  | 'CONFIRMED'
+  | 'CREATE_QUESTION'
+  | 'CREATE_UNDERLYING'
+  | 'CREATE_EXPIRY'
+  | 'CREATE_STRIKE'
+  | 'CREATE_CONFIRM';
 
 export interface UserSession {
   chatId: number;
@@ -26,6 +31,10 @@ export interface UserSession {
   selectedLeverage?: number; // 1, 2, 5
   riskCapital?: number; // USDC amount
   lastMessageId?: number;
+  createQuestion?: string;
+  createUnderlying?: string;
+  createExpiry?: string;
+  createStrike?: string;
 }
 
 export interface BotConfig {

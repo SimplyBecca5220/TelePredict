@@ -15,6 +15,7 @@ export type SessionStep =
   | 'SELECT_DIRECTION'
   | 'SELECT_LEVERAGE'
   | 'ENTER_CAPITAL'
+  | 'AWAITING_CUSTOM_AMOUNT'
   | 'CONFIRMED';
 
 export interface UserSession {

@@ -219,13 +219,67 @@ bot.action(/^lev_select:(\d+)$/, async (ctx) => {
   session.selectedLeverage = leverage;
   session.step = 'ENTER_CAPITAL';
 
-  const text = `📊 *Market:* _${market.title}_\n🧭 *Direction:* Bet *${session.selectedDirection}*\n⚖️ *Leverage:* *${leverage}x*\n\n💰 *Specify Risk Capital Amount:*\n_Click one of the presets or type your custom amount directly in the chat input (USDC)_:`;
+  const text = `📊 *Market:* _${market.title}_\n🧭 *Direction:* Bet *${session.selectedDirection}* (${session.selectedDirection === 'YES' ? market.yesOutcome : market.noOutcome})\n⚖️ *Leverage:* *${leverage}x*\n\n💰 *Specify Risk Capital Amount:*\n_Click one of the presets or type your custom amount directly in the chat input (USDC)_:`;
 
   const keyboard = Markup.inlineKeyboard([
     [
       Markup.button.callback('50 USDC', 'cap_select:50'),
       Markup.button.callback('100 USDC', 'cap_select:100'),
       Markup.button.callback('500 USDC', 'cap_select:500')
+    ],
+    [
+      Markup.button.callback('✏️ Custom Amount', 'cap_select:custom')
+    ],
+    [Markup.button.callback('⬅️ Back', `dir_select:${session.selectedDirection}`)]
+  ]);
+
+  await ctx.answerCbQuery();
+  await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard });
+});
+
+// Custom Amount Callback
+bot.action('cap_select:custom', async (ctx) => {
+  const chatId = ctx.chat?.id;
+  if (!chatId) return;
+
+  const session = getOrCreateSession(chatId);
+  session.step = 'AWAITING_CUSTOM_AMOUNT';
+
+  const text = '✍️ Please type your custom risk capital amount in USDC directly into the chat box (e.g., 250):';
+  const keyboard = Markup.inlineKeyboard([
+    [Markup.button.callback('⬅️ Back to Presets', 'back_to_presets')]
+  ]);
+
+  await ctx.answerCbQuery();
+  await ctx.editMessageText(text, { parse_mode: 'Markdown', ...keyboard });
+});
+
+// Back to Presets Callback
+bot.action('back_to_presets', async (ctx) => {
+  const chatId = ctx.chat?.id;
+  if (!chatId) return;
+
+  const session = getOrCreateSession(chatId);
+  if (!session.selectedMarketId || !session.selectedDirection || !session.selectedLeverage) {
+    await ctx.answerCbQuery('Session expired. Please type /start');
+    return;
+  }
+
+  const market = getMarketById(session.selectedMarketId);
+  if (!market) return;
+
+  session.step = 'ENTER_CAPITAL';
+
+  const text = `📊 *Market:* _${market.title}_\n🧭 *Direction:* Bet *${session.selectedDirection}* (${session.selectedDirection === 'YES' ? market.yesOutcome : market.noOutcome})\n⚖️ *Leverage:* *${session.selectedLeverage}x*\n\n💰 *Specify Risk Capital Amount:*\n_Click one of the presets or type your custom amount directly in the chat input (USDC)_:`;
+
+  const keyboard = Markup.inlineKeyboard([
+    [
+      Markup.button.callback('50 USDC', 'cap_select:50'),
+      Markup.button.callback('100 USDC', 'cap_select:100'),
+      Markup.button.callback('500 USDC', 'cap_select:500')
+    ],
+    [
+      Markup.button.callback('✏️ Custom Amount', 'cap_select:custom')
     ],
     [Markup.button.callback('⬅️ Back', `dir_select:${session.selectedDirection}`)]
   ]);
@@ -268,13 +322,13 @@ bot.on('text', async (ctx) => {
     return;
   }
 
-  if (session.step !== 'ENTER_CAPITAL') {
+  if (session.step !== 'ENTER_CAPITAL' && session.step !== 'AWAITING_CUSTOM_AMOUNT') {
     return;
   }
 
   const amount = parseFloat(ctx.message.text.trim());
   if (isNaN(amount) || amount <= 0) {
-    await ctx.reply('❌ Please enter a valid positive number for risk capital (e.g. 100).');
+    await ctx.reply('❌ Invalid amount. Please enter a valid positive number for risk capital (e.g., 250) and try again:');
     return;
   }
 

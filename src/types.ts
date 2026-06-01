@@ -47,4 +47,5 @@ export interface BotConfig {
   quoteType: string;
   baseType: string;
   isMockBot: boolean;
+  miniAppUrl: string;
 }

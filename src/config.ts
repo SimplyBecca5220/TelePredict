@@ -13,6 +13,17 @@ dotenv.config({ path: path.join(__dirname, '../.env') });
 const botToken = process.env.TELEGRAM_BOT_TOKEN || '';
 const isMockBot = !botToken || botToken.includes('mock') || botToken.startsWith('123456789:');
 
+// Resolve a secure HTTPS URL for the Telegram Web App to satisfy Telegram's strict API requirements
+const rawAppUrl = process.env.NEXT_PUBLIC_APP_URL || 
+                   process.env.WEBAPP_URL || 
+                   process.env.APP_URL || 
+                   process.env.MINI_APP_URL || 
+                   'https://localhost:3000';
+
+const secureAppUrl = rawAppUrl.startsWith('http://') 
+  ? rawAppUrl.replace('http://', 'https://') 
+  : (rawAppUrl.startsWith('https://') ? rawAppUrl : `https://${rawAppUrl}`);
+
 export const config: BotConfig = {
   telegramToken: botToken,
   suiRpcUrl: process.env.SUI_RPC_URL || 'https://fullnode.testnet.sui.io:443',
@@ -22,7 +33,8 @@ export const config: BotConfig = {
   predictMarketId: process.env.PREDICT_MARKET_ID || '0x6789abcdef0123456789abcdef0123456789abcdef0123456789abcdef012345',
   quoteType: process.env.QUOTE_TYPE || '0x2::sui::SUI',
   baseType: process.env.BASE_TYPE || '0x789abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567::predict::PREDICT_YES_NO',
-  isMockBot
+  isMockBot,
+  miniAppUrl: secureAppUrl
 };
 
 export function validateConfig() {

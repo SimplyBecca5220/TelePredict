@@ -132,8 +132,8 @@ export async function compilePredictionTransaction(
     }
   }
 
-  // Construct mock deep link pointing to signature screen for Demo/Hackathon
-  const deepLink = `https://wallet.sui.io/sign?tx=${encodeURIComponent(base64Payload)}`;
+  // Construct deep link pointing to our custom Telegram Mini App Webview
+  const deepLink = `${config.miniAppUrl}/?action=bet&marketId=${market.id}&direction=${direction}&leverage=${leverage}&amount=${riskCapital}`;
 
   return {
     borrowAmount,
@@ -203,7 +203,7 @@ export async function compileCreateMarketTransaction(
     }
   }
 
-  const deepLink = `https://wallet.sui.io/sign?tx=${encodeURIComponent(base64Payload)}`;
+  const deepLink = `${config.miniAppUrl}/?action=create&question=${encodeURIComponent(question)}&underlying=${underlying}&expiry=${expiry}&strike=${strike}`;
 
   return {
     base64Payload,

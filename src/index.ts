@@ -1,5 +1,6 @@
 import { Telegraf, Markup } from 'telegraf';
 import express from 'express';
+import path from 'path';
 import { config, validateConfig } from './config.js';
 import { UserSession, PredictionMarket } from './types.js';
 import { activeMarkets, getMarketById, addCustomMarket } from './markets.js';
@@ -22,23 +23,20 @@ function getOrCreateSession(chatId: number): UserSession {
   return session;
 }
 
+function getFinalButtonUrl(deepLink: string, base64Payload: string): string {
+  if (deepLink.includes('localhost') || config.miniAppUrl.includes('localhost')) {
+    return `https://wallet.sui.io/sign?tx=${encodeURIComponent(base64Payload)}`;
+  }
+  return deepLink;
+}
+
 // ----------------------------------------------------
 // Express server configuration for health checks & API testing
 // ----------------------------------------------------
 app.use(express.json());
 
-app.get('/', (req, res) => {
-  res.json({
-    status: 'online',
-    app: 'TelePredict Bot Backend',
-    isMockBot: config.isMockBot,
-    endpoints: {
-      health: '/health',
-      markets: '/api/markets',
-      compile: '/api/compile?marketId=sui_price_5usd&direction=YES&leverage=5&amount=100'
-    }
-  });
-});
+const frontendDistPath = path.join(process.cwd(), 'frontend/dist');
+app.use(express.static(frontendDistPath));
 
 app.get('/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date().toISOString() });
@@ -93,6 +91,41 @@ app.get('/api/compile', async (req, res) => {
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Internal compilation error' });
   }
+});
+
+app.get('/api/compile-create', async (req, res) => {
+  try {
+    const { question, underlying, expiry, strike } = req.query;
+
+    if (!question || !underlying || !expiry || !strike) {
+      return res.status(400).json({
+        error: 'Missing query parameters. Required: question, underlying, expiry, strike'
+      });
+    }
+
+    const txResult = await compileCreateMarketTransaction(
+      question as string,
+      underlying as string,
+      expiry as string,
+      strike as string
+    );
+
+    res.json({
+      success: true,
+      parameters: { question, underlying, expiry, strike },
+      compiled: txResult
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Internal compilation error for market creation' });
+  }
+});
+
+// Fallback wildcard route to serve index.html for frontend routing
+app.get('*', (req, res, next) => {
+  if (req.path.startsWith('/api') || req.path.startsWith('/health')) {
+    return next();
+  }
+  res.sendFile(path.join(process.cwd(), 'frontend/dist/index.html'));
 });
 
 // Start Express API server
@@ -461,7 +494,7 @@ async function processCreateMarketConfirmation(ctx: any, chatId: number) {
     text += `Click below to sign the initialization transaction in your wallet. After signing, click "Verify Deployment" to fetch status and share it.`;
 
     const keyboard = Markup.inlineKeyboard([
-      [Markup.button.url('🔗 Deploy Market On-Chain via Sui Wallet', txResult.deepLink)],
+      [Markup.button.url('🔗 Deploy Market On-Chain via Sui Wallet', getFinalButtonUrl(txResult.deepLink, txResult.base64Payload))],
       [Markup.button.callback('✅ Done, Verify Deployment & Share', 'verify_create_market')],
       [Markup.button.callback('❌ Cancel', 'back_to_markets')]
     ]);
@@ -593,7 +626,7 @@ async function handleCapitalInput(ctx: any, chatId: number, amount: number) {
     reviewText += `Please click the button below to approve and sign the Programmable Transaction Block using your Sui Wallet:`;
 
     const keyboard = Markup.inlineKeyboard([
-      [Markup.button.url('🔗 Sign Transaction in Wallet', txResult.deepLink)],
+      [Markup.button.url('🔗 Sign Transaction in Wallet', getFinalButtonUrl(txResult.deepLink, txResult.base64Payload))],
       [Markup.button.callback('🔄 Start Over / New Bet', 'back_to_markets')]
     ]);
 
